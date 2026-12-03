@@ -291,10 +291,28 @@ function filtered(){
     .sort((a,b) => String(b.date).localeCompare(String(a.date)) || String(b.created).localeCompare(String(a.created)));
 }
 
+// Opening = net of entries (same category/type filters) dated before the selected month; 0 when no month is picked.
+// Closing = opening + IN − OUT for the filtered period.
+function periodBalances(list){
+  const m = $('#flMonth').value, c = $('#flCat').value, ty = $('#flType').value;
+  const before = m ? entries.filter(e => String(e.date) < m + '-01' && (!c || e.category===c) && (!ty || e.type===ty)) : [];
+  const opening = totals(before).balance;
+  const closing = opening + totals(list).balance;
+  let openDate = '', closeDate = niceDate(today());
+  if (m){
+    const [y, mo] = m.split('-').map(Number);
+    openDate = niceDate(m + '-01');
+    const end = `${m}-${pad2(new Date(y, mo, 0).getDate())}`;
+    closeDate = niceDate(end < today() ? end : today());   // current month closes as of today
+  }
+  return {opening, closing, openDate, closeDate};
+}
+
 function renderList(){
   const list = filtered(), t = totals(list);
-  $('#fSum').innerHTML = `<span>Given <b>${money(t.given)}</b></span><span>Spent <b>${money(t.spent)}</b></span>` +
-    (t.returned ? `<span>Returned <b>${money(t.returned)}</b></span>` : '') + `<span>${list.length} entries</span>`;
+  const pb = periodBalances(list);
+  $('#fSum').innerHTML = `<span>Opening <b>${money(pb.opening)}</b></span><span>Given <b>${money(t.given)}</b></span><span>Spent <b>${money(t.spent)}</b></span>` +
+    (t.returned ? `<span>Returned <b>${money(t.returned)}</b></span>` : '') + `<span>Closing <b>${money(pb.closing)}</b></span><span>${list.length} entries</span>`;
   if (!list.length){ $('#list').innerHTML = '<div class="empty">No entries yet.</div>'; return; }
   $('#list').innerHTML = list.map(e => `
     <div class="item">
@@ -350,7 +368,7 @@ $('#list').addEventListener('click', async ev => {
 $('#sync').addEventListener('click', refresh);
 
 $('#shareBtn').addEventListener('click', () => {
-  const list = filtered(), t = totals(list), all = totals(entries);
+  const list = filtered(), t = totals(list);
   const f = friendName();
   const parts = [$('#flMonth').value && monthLabel($('#flMonth').value), $('#flCat').value, $('#flType').value && TYPE_LABEL[$('#flType').value]].filter(Boolean);
   const line = e => `• ${niceDate(e.date)} – ${e.category} – ${money(e.amount)}${e.note ? ' – ' + e.note : ''}${e.type === 'returned' ? ' (returned)' : ''}\n`;
@@ -359,13 +377,15 @@ $('#shareBtn').addEventListener('click', () => {
   const ins = list.filter(e => e.type === 'given');
   const outs = list.filter(e => e.type !== 'given');
   let txt = '*Expense summary*' + (parts.length ? ' (' + parts.join(', ') + ')' : '') + '\n';
+  const pb = periodBalances(list);
+  txt += `\n*Opening balance${pb.openDate ? ' (' + pb.openDate + ')' : ''}: ${money(pb.opening)}*\n`;
   if (ins.length){
     txt += `\n🟢 *IN – Given to ${f}*\n` + section(ins) + `*Total IN: ${money(t.given)}*\n`;
   }
   if (outs.length){
     txt += `\n🔴 *OUT – Spent by ${f}*\n` + section(outs) + `*Total OUT: ${money(t.spent + t.returned)}*\n`;
   }
-  txt += `\n*Balance with ${f}${parts.length ? ' (all time)' : ''}: ${money(all.balance)}*`;
+  txt += `\n*Closing balance (${pb.closeDate}): ${money(pb.closing)}*`;
   window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
 });
 
