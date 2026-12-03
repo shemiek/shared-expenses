@@ -58,6 +58,19 @@ nav button{background:none;border:0;font:inherit;font-size:13px;color:var(--mute
 nav button.on{color:var(--accent);font-weight:600}
 .view{display:none}.view.on{display:block}
 .hint{font-size:12px;color:var(--mute)}
+[hidden]{display:none!important}
+.mode{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:12px}
+.mode button{font:inherit;font-size:14px;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.mode button.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+textarea{width:100%;min-height:150px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;resize:vertical}
+.pv{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+.pv td,.pv th{padding:4px 3px;border-top:1px solid var(--line);text-align:left;vertical-align:middle}
+.pv th{font-weight:600;color:var(--mute);font-size:12px;border-top:0}
+.pv input{padding:6px;font-size:13px;border-radius:8px}
+.pv .d{width:118px}.pv .a{width:84px;text-align:right}
+.pv .x{background:none;border:0;color:var(--out);font-size:18px;cursor:pointer;padding:0 4px}
+.pv tfoot td{font-weight:700;border-top:2px solid var(--line)}
+.warn{color:var(--out);font-size:12px}
 </style>
 </head>
 <body>
@@ -76,6 +89,34 @@ nav button.on{color:var(--accent);font-weight:600}
 <main>
   <!-- ADD -->
   <section class="view on" id="v-add">
+    <div class="mode">
+      <button type="button" data-m="single" class="on">Single entry</button>
+      <button type="button" data-m="paste">Paste list</button>
+    </div>
+    <datalist id="catList">
+      <option>Zakat</option><option>Sadaqah</option><option>Construction</option><option>Personal</option>
+      <option>Household</option><option>Family</option><option>Travel</option><option>Other</option>
+    </datalist>
+
+    <!-- PASTE LIST -->
+    <div class="card" id="pasteBox" hidden>
+      <label for="pText">Paste his WhatsApp message</label>
+      <textarea id="pText" placeholder="28/11/26   കല്ല്   4500&#10;29/11/26   കൂലി   3200&#10;കിണർ JCB   5000"></textarea>
+      <p class="hint">One item per line: date (dd/mm/yy), item, amount. A line with no date uses the date of the line above.</p>
+      <label>Type for all</label>
+      <div class="seg">
+        <input type="radio" name="ptype" id="p1" value="given"><label for="p1">Money given</label>
+        <input type="radio" name="ptype" id="p2" value="spent" checked><label for="p2">Spent</label>
+        <input type="radio" name="ptype" id="p3" value="returned"><label for="p3">Returned</label>
+      </div>
+      <label for="pCat">Category for all <span class="hint">(pick or type your own)</span></label>
+      <input id="pCat" list="catList" value="Construction" maxlength="40">
+      <button class="btn ghost" type="button" id="pRead">Read list</button>
+      <div id="pPreview"></div>
+      <button class="btn" type="button" id="pSave" hidden>Save all</button>
+      <div class="msg" id="pMsg"></div>
+    </div>
+
     <form class="card" id="addForm" autocomplete="off">
       <label>Type</label>
       <div class="seg">
@@ -87,11 +128,8 @@ nav button.on{color:var(--accent);font-weight:600}
         <div><label for="fDate">Date</label><input type="date" id="fDate" required></div>
         <div><label for="fAmount">Amount</label><input type="number" id="fAmount" inputmode="decimal" step="0.01" min="0.01" required placeholder="0.00"></div>
       </div>
-      <label for="fCat">Category</label>
-      <select id="fCat">
-        <option>Zakat</option><option>Sadaqah</option><option>Personal</option>
-        <option>Household</option><option>Family</option><option>Travel</option><option>Other</option>
-      </select>
+      <label for="fCat">Category <span class="hint">(pick or type your own)</span></label>
+      <input id="fCat" list="catList" value="Zakat" maxlength="40" required>
       <label for="fNote">Note <span class="hint">(what for / who received)</span></label>
       <input id="fNote" maxlength="300" placeholder="e.g. Zakat to family in Kannur">
       <div class="row">
@@ -259,7 +297,7 @@ $('#addForm').addEventListener('submit', async ev => {
   const entry = {
     date: $('#fDate').value,
     type: document.querySelector('input[name=type]:checked').value,
-    category: $('#fCat').value,
+    category: $('#fCat').value.trim() || 'Other',
     amount: parseFloat($('#fAmount').value),
     note: $('#fNote').value.trim(),
     by: $('#fBy').value.trim(),
@@ -317,6 +355,105 @@ $('#setForm').addEventListener('submit', async ev => {
     msg.className = 'msg err'; msg.textContent = 'Could not connect: ' + err.message;
   }
 });
+
+// ---------- Paste list ----------
+// Turns lines like "28/11/26  കല്ല്  4500" into entries. Lines with no date use the previous date.
+function parseList(text, fallbackDate){
+  const rows = [];
+  let lastDate = '';
+  for (const raw of String(text).split(/\r?\n/)){
+    let line = raw.replace(/[​-‍⁦-⁩‪-‮]/g, '').trim();
+    if (!line) continue;
+    let date = '';
+    const dm = line.match(/(^|\s)(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2}|\d{4})(?=\s|$)/);
+    if (dm){
+      const d = +dm[2], m = +dm[3], y = dm[4].length === 2 ? 2000 + +dm[4] : +dm[4];
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12){
+        date = `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+        line = (line.slice(0, dm.index) + ' ' + line.slice(dm.index + dm[0].length)).trim();
+      }
+    }
+    if (date) lastDate = date; else date = lastDate || fallbackDate;
+    // amount = last number on the line (allows 4,500 or 4500.50)
+    const nums = [...line.matchAll(/\d[\d,]*(?:\.\d+)?/g)];
+    let amount = 0, note = line;
+    if (nums.length){
+      const n = nums[nums.length - 1];
+      amount = parseFloat(n[0].replace(/,/g, ''));
+      note = (line.slice(0, n.index) + ' ' + line.slice(n.index + n[0].length));
+    }
+    note = note.replace(/[-–:=₹]+\s*$/,'').replace(/\s+/g, ' ').trim();
+    rows.push({date, note, amount, ok: amount > 0});
+  }
+  return rows;
+}
+
+let pasteRows = [];
+function renderPreview(){
+  const box = $('#pPreview');
+  if (!pasteRows.length){ box.innerHTML = ''; $('#pSave').hidden = true; return; }
+  const total = pasteRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const bad = pasteRows.filter(r => !(Number(r.amount) > 0) || !r.date).length;
+  box.innerHTML = `<table class="pv"><thead><tr><th>Date</th><th>Item</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>` +
+    pasteRows.map((r, i) => `<tr>
+      <td><input class="d" type="date" data-i="${i}" data-k="date" value="${esc(r.date)}"></td>
+      <td><input data-i="${i}" data-k="note" value="${esc(r.note)}"></td>
+      <td><input class="a" type="number" inputmode="decimal" step="0.01" data-i="${i}" data-k="amount" value="${r.amount || ''}"></td>
+      <td><button class="x" data-rm="${i}" title="Remove">×</button></td></tr>`).join('') +
+    `</tbody><tfoot><tr><td></td><td>Total (${pasteRows.length})</td><td style="text-align:right">${money(total)}</td><td></td></tr></tfoot></table>` +
+    (bad ? `<div class="warn">${bad} line(s) need a date or amount — fix or remove them.</div>` : '');
+  $('#pSave').hidden = false;
+  $('#pSave').disabled = !!bad;
+  $('#pSave').textContent = `Save all ${pasteRows.length} entries`;
+}
+
+$('#pRead').addEventListener('click', () => {
+  pasteRows = parseList($('#pText').value, today());
+  $('#pMsg').className = 'msg';
+  $('#pMsg').textContent = pasteRows.length ? 'Check the lines below, then save.' : 'No lines found.';
+  renderPreview();
+});
+$('#pPreview').addEventListener('input', ev => {
+  const el = ev.target, i = el.dataset.i; if (i == null) return;
+  pasteRows[i][el.dataset.k] = el.dataset.k === 'amount' ? parseFloat(el.value) || 0 : el.value;
+});
+// re-total when a field is finished (not on every keystroke, so the keyboard stays open)
+$('#pPreview').addEventListener('change', ev => { if (ev.target.dataset.i != null) renderPreview(); });
+$('#pPreview').addEventListener('click', ev => {
+  const b = ev.target.closest('[data-rm]'); if (!b) return;
+  pasteRows.splice(+b.dataset.rm, 1); renderPreview();
+});
+$('#pSave').addEventListener('click', async () => {
+  const type = document.querySelector('input[name=ptype]:checked').value;
+  const category = $('#pCat').value.trim() || 'Other';
+  const msg = $('#pMsg'), btn = $('#pSave');
+  btn.disabled = true; $('#pRead').disabled = true;
+  let saved = 0;
+  const total = pasteRows.length;
+  try {
+    while (pasteRows.length){
+      const r = pasteRows[0];
+      msg.className = 'msg'; msg.textContent = `Saving ${saved + 1} of ${total}…`;
+      await api('POST', {action:'add', entry:{date: r.date, type, category, amount: Number(r.amount), note: r.note, by: cfg.name, receipt: ''}});
+      pasteRows.shift(); saved++;
+    }
+    msg.className = 'msg ok'; msg.textContent = `Saved ${saved} entries ✓`;
+    $('#pText').value = '';
+  } catch(err){
+    msg.className = 'msg err';
+    msg.textContent = `Saved ${saved} of ${total}. Stopped: ${err.message}. The unsaved lines are still below — tap Save again.`;
+  }
+  $('#pRead').disabled = false;
+  renderPreview();
+  if (saved) refresh();
+});
+
+// Single / paste switch
+document.querySelectorAll('.mode button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.mode button').forEach(x => x.classList.toggle('on', x === b));
+  $('#pasteBox').hidden = b.dataset.m !== 'paste';
+  $('#addForm').hidden = b.dataset.m === 'paste';
+}));
 
 // Tabs
 document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => {
