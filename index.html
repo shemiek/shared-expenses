@@ -71,6 +71,8 @@ textarea{width:100%;min-height:150px;font:inherit;color:var(--ink);background:va
 .pv .x{background:none;border:0;color:var(--out);font-size:18px;cursor:pointer;padding:0 4px}
 .pv tfoot td{font-weight:700;border-top:2px solid var(--line)}
 .warn{color:var(--out);font-size:12px}
+.io{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;color:#fff;margin-right:2px;vertical-align:1px}
+.io.in{background:#15803d}.io.out{background:#b91c1c}
 .dup{color:var(--z);font-size:11px;margin-top:2px}
 .pv tr.off input:not(.ck){opacity:.45}
 .ck{width:18px;height:18px;padding:0;accent-color:var(--accent)}
@@ -297,7 +299,7 @@ function renderList(){
   $('#list').innerHTML = list.map(e => `
     <div class="item">
       <div class="l">
-        <div class="t">${esc(TYPE_LABEL[e.type]||e.type)}<span class="tag ${e.category==='Zakat'?'zakat':''}">${esc(e.category)}</span></div>
+        <div class="t"><span class="io ${e.type==='given'?'in':'out'}">${e.type==='given'?'IN':'OUT'}</span> ${esc(TYPE_LABEL[e.type]||e.type)}<span class="tag ${e.category==='Zakat'?'zakat':''}">${esc(e.category)}</span></div>
         ${e.note ? `<div class="n">${esc(e.note)}</div>` : ''}
         <div class="m">${esc(niceDate(e.date))}${e.by ? ' · by ' + esc(e.by) : ''}${/^https?:\/\//i.test(e.receipt||'') ? ` · <a href="${esc(e.receipt)}" target="_blank" rel="noopener">receipt</a>` : ''}</div>
       </div>
@@ -349,15 +351,21 @@ $('#sync').addEventListener('click', refresh);
 
 $('#shareBtn').addEventListener('click', () => {
   const list = filtered(), t = totals(list), all = totals(entries);
+  const f = friendName();
   const parts = [$('#flMonth').value && monthLabel($('#flMonth').value), $('#flCat').value, $('#flType').value && TYPE_LABEL[$('#flType').value]].filter(Boolean);
+  const line = e => `• ${niceDate(e.date)} – ${e.category} – ${money(e.amount)}${e.note ? ' – ' + e.note : ''}${e.type === 'returned' ? ' (returned)' : ''}\n`;
+  const MAX = 40;
+  const section = rows => rows.slice(0, MAX).map(line).join('') + (rows.length > MAX ? `…and ${rows.length - MAX} more\n` : '');
+  const ins = list.filter(e => e.type === 'given');
+  const outs = list.filter(e => e.type !== 'given');
   let txt = '*Expense summary*' + (parts.length ? ' (' + parts.join(', ') + ')' : '') + '\n';
-  txt += `Given: ${money(t.given)}\nSpent: ${money(t.spent)}` + (t.zakat ? ` (Zakat ${money(t.zakat)})` : '') + '\n';
-  if (t.returned) txt += `Returned: ${money(t.returned)}\n`;
-  txt += `*Balance with ${friendName()} (all time): ${money(all.balance)}*\n\n`;
-  list.slice(0, 25).forEach(e => {
-    txt += `• ${niceDate(e.date)} – ${TYPE_LABEL[e.type]} – ${e.category} – ${money(e.amount)}${e.note ? ' – ' + e.note : ''}\n`;
-  });
-  if (list.length > 25) txt += `…and ${list.length - 25} more\n`;
+  if (ins.length){
+    txt += `\n🟢 *IN – Given to ${f}*\n` + section(ins) + `*Total IN: ${money(t.given)}*\n`;
+  }
+  if (outs.length){
+    txt += `\n🔴 *OUT – Spent by ${f}*\n` + section(outs) + `*Total OUT: ${money(t.spent + t.returned)}*\n`;
+  }
+  txt += `\n*Balance with ${f}${parts.length ? ' (all time)' : ''}: ${money(all.balance)}*`;
   window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
 });
 
