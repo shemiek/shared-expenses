@@ -71,6 +71,9 @@ textarea{width:100%;min-height:150px;font:inherit;color:var(--ink);background:va
 .pv .x{background:none;border:0;color:var(--out);font-size:18px;cursor:pointer;padding:0 4px}
 .pv tfoot td{font-weight:700;border-top:2px solid var(--line)}
 .warn{color:var(--out);font-size:12px}
+.dup{color:var(--z);font-size:11px;margin-top:2px}
+.pv tr.off input:not(.ck){opacity:.45}
+.ck{width:18px;height:18px;padding:0;accent-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -303,6 +306,9 @@ $('#addForm').addEventListener('submit', async ev => {
     by: $('#fBy').value.trim(),
     receipt: $('#fRec').value.trim()
   };
+  const k = dupKey(entry.date, entry.amount, entry.type);
+  const same = entries.find(e => dupKey(e.date, e.amount, e.type) === k);
+  if (same && !confirm(`Already recorded: ${niceDate(same.date)}, ${TYPE_LABEL[same.type]}, ${money(same.amount)}${same.note ? ' (' + same.note + ')' : ''}.\n\nSave this one too?`)) return;
   btn.disabled = true; msg.className = 'msg'; msg.textContent = 'Saving…';
   try {
     await api('POST', {action:'add', entry});
@@ -389,63 +395,106 @@ function parseList(text, fallbackDate){
 }
 
 let pasteRows = [];
+const dupKey = (date, amount, type) => `${date}|${(Number(amount)||0).toFixed(2)}|${type}`;
+const pasteType = () => document.querySelector('input[name=ptype]:checked').value;
+
+// Flag lines already in the records (same date + amount + type), and repeats inside the pasted list.
+// keepChoice=true keeps the user's ticks; otherwise matches are unticked.
+function markDups(keepChoice){
+  const type = pasteType();
+  const saved = {};
+  for (const e of entries){ const k = dupKey(e.date, e.amount, e.type); saved[k] = (saved[k]||0) + 1; }
+  const seen = {};
+  for (const r of pasteRows){
+    const k = dupKey(r.date, r.amount, type);
+    const was = r.dup;
+    if (saved[k] > 0){ r.dup = 'saved'; saved[k]--; }
+    else if (seen[k]) r.dup = 'list';
+    else r.dup = '';
+    seen[k] = true;
+    if (!keepChoice || r.dup !== was) r.use = r.dup !== 'saved';
+  }
+}
+
 function renderPreview(){
   const box = $('#pPreview');
   if (!pasteRows.length){ box.innerHTML = ''; $('#pSave').hidden = true; return; }
-  const total = pasteRows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
-  const bad = pasteRows.filter(r => !(Number(r.amount) > 0) || !r.date).length;
-  box.innerHTML = `<table class="pv"><thead><tr><th>Date</th><th>Item</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>` +
-    pasteRows.map((r, i) => `<tr>
+  const used = pasteRows.filter(r => r.use);
+  const total = used.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  const bad = used.filter(r => !(Number(r.amount) > 0) || !r.date).length;
+  const nSaved = pasteRows.filter(r => r.dup === 'saved').length;
+  const nList = pasteRows.filter(r => r.dup === 'list').length;
+  box.innerHTML = `<table class="pv"><thead><tr><th></th><th>Date</th><th>Item</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody>` +
+    pasteRows.map((r, i) => `<tr${r.use ? '' : ' class="off"'}>
+      <td><input type="checkbox" class="ck" data-use="${i}"${r.use ? ' checked' : ''} aria-label="Include"></td>
       <td><input class="d" type="date" data-i="${i}" data-k="date" value="${esc(r.date)}"></td>
-      <td><input data-i="${i}" data-k="note" value="${esc(r.note)}"></td>
+      <td><input data-i="${i}" data-k="note" value="${esc(r.note)}">${
+        r.dup === 'saved' ? '<div class="dup">⚠ Already recorded</div>' :
+        r.dup === 'list' ? '<div class="dup">⚠ Same as a line above</div>' : ''}</td>
       <td><input class="a" type="number" inputmode="decimal" step="0.01" data-i="${i}" data-k="amount" value="${r.amount || ''}"></td>
       <td><button class="x" data-rm="${i}" title="Remove">×</button></td></tr>`).join('') +
-    `</tbody><tfoot><tr><td></td><td>Total (${pasteRows.length})</td><td style="text-align:right">${money(total)}</td><td></td></tr></tfoot></table>` +
-    (bad ? `<div class="warn">${bad} line(s) need a date or amount — fix or remove them.</div>` : '');
+    `</tbody><tfoot><tr><td></td><td></td><td>Total (${used.length})</td><td style="text-align:right">${money(total)}</td><td></td></tr></tfoot></table>` +
+    (nSaved ? `<div class="hint" style="margin-top:6px">${nSaved} line(s) already recorded and skipped. Tick one if it's really a new payment.</div>` : '') +
+    (nList ? `<div class="hint">${nList} line(s) repeat a line above. Untick if it's the same payment.</div>` : '') +
+    (bad ? `<div class="warn">${bad} ticked line(s) need a date or amount. Fix them or untick them.</div>` : '');
   $('#pSave').hidden = false;
-  $('#pSave').disabled = !!bad;
-  $('#pSave').textContent = `Save all ${pasteRows.length} entries`;
+  $('#pSave').disabled = !!bad || !used.length;
+  $('#pSave').textContent = used.length ? `Save ${used.length} entr${used.length === 1 ? 'y' : 'ies'}` : 'Nothing new to save';
 }
 
-$('#pRead').addEventListener('click', () => {
+$('#pRead').addEventListener('click', async () => {
+  const msg = $('#pMsg'), btn = $('#pRead');
+  btn.disabled = true; msg.className = 'msg'; msg.textContent = 'Checking latest records…';
+  if (cfg.url) await refresh();          // compare against the newest data
   pasteRows = parseList($('#pText').value, today());
-  $('#pMsg').className = 'msg';
-  $('#pMsg').textContent = pasteRows.length ? 'Check the lines below, then save.' : 'No lines found.';
+  markDups(false);
+  const skip = pasteRows.filter(r => r.dup === 'saved').length;
+  msg.textContent = !pasteRows.length ? 'No lines found.'
+    : skip === pasteRows.length ? 'All lines are already recorded.'
+    : 'Check the lines below, then save.';
+  btn.disabled = false;
   renderPreview();
 });
+document.querySelectorAll('input[name=ptype]').forEach(r => r.addEventListener('change', () => {
+  if (pasteRows.length){ markDups(false); renderPreview(); }
+}));
 $('#pPreview').addEventListener('input', ev => {
   const el = ev.target, i = el.dataset.i; if (i == null) return;
   pasteRows[i][el.dataset.k] = el.dataset.k === 'amount' ? parseFloat(el.value) || 0 : el.value;
 });
-// re-total when a field is finished (not on every keystroke, so the keyboard stays open)
-$('#pPreview').addEventListener('change', ev => { if (ev.target.dataset.i != null) renderPreview(); });
+// re-check when a field is finished (not on every keystroke, so the keyboard stays open)
+$('#pPreview').addEventListener('change', ev => {
+  const el = ev.target;
+  if (el.dataset.use != null){ pasteRows[+el.dataset.use].use = el.checked; renderPreview(); return; }
+  if (el.dataset.i != null){ if (el.dataset.k !== 'note') markDups(true); renderPreview(); }
+});
 $('#pPreview').addEventListener('click', ev => {
   const b = ev.target.closest('[data-rm]'); if (!b) return;
-  pasteRows.splice(+b.dataset.rm, 1); renderPreview();
+  pasteRows.splice(+b.dataset.rm, 1); markDups(true); renderPreview();
 });
 $('#pSave').addEventListener('click', async () => {
-  const type = document.querySelector('input[name=ptype]:checked').value;
+  const type = pasteType();
   const category = $('#pCat').value.trim() || 'Other';
   const msg = $('#pMsg'), btn = $('#pSave');
+  const todo = pasteRows.filter(r => r.use);
   btn.disabled = true; $('#pRead').disabled = true;
   let saved = 0;
-  const total = pasteRows.length;
   try {
-    while (pasteRows.length){
-      const r = pasteRows[0];
-      msg.className = 'msg'; msg.textContent = `Saving ${saved + 1} of ${total}…`;
+    for (const r of todo){
+      msg.className = 'msg'; msg.textContent = `Saving ${saved + 1} of ${todo.length}…`;
       await api('POST', {action:'add', entry:{date: r.date, type, category, amount: Number(r.amount), note: r.note, by: cfg.name, receipt: ''}});
-      pasteRows.shift(); saved++;
+      pasteRows.splice(pasteRows.indexOf(r), 1); saved++;
     }
-    msg.className = 'msg ok'; msg.textContent = `Saved ${saved} entries ✓`;
-    $('#pText').value = '';
+    msg.className = 'msg ok'; msg.textContent = `Saved ${saved} entr${saved === 1 ? 'y' : 'ies'} ✓`;
+    pasteRows = []; $('#pText').value = '';
   } catch(err){
     msg.className = 'msg err';
-    msg.textContent = `Saved ${saved} of ${total}. Stopped: ${err.message}. The unsaved lines are still below — tap Save again.`;
+    msg.textContent = `Saved ${saved} of ${todo.length}. Stopped: ${err.message}. The unsaved lines are still below. Tap Save again.`;
   }
   $('#pRead').disabled = false;
+  if (saved) await refresh();
+  if (pasteRows.length){ markDups(true); }
   renderPreview();
-  if (saved) refresh();
 });
 
 // Single / paste switch
