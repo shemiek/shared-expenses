@@ -191,7 +191,22 @@ function load(k){ try { return JSON.parse(localStorage.getItem(k)); } catch(e){ 
 function store(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
 
 let cfg = Object.assign({url:'', key:'', name:'', friend:'', currency:'AED'}, load(CFG_KEY) || {});
-let entries = load(CACHE_KEY) || [];
+// Dates can come back from the Sheet as "Wed Dec 02 2026 00:00:00 GMT+0400 (...)" or ISO text.
+// Turn every form into plain yyyy-mm-dd so dates show cleanly and duplicates can be matched.
+const MON = {jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+const pad2 = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;
+function normDate(v){
+  const s = String(v ?? '').trim();
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+  m = s.match(/^[A-Za-z]{3},?\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
+  if (m && MON[m[1].toLowerCase()]) return `${m[3]}-${pad2(MON[m[1].toLowerCase()])}-${pad2(m[2])}`;
+  const d = new Date(s);
+  return isNaN(d) ? s : ymd(d);
+}
+const cleanEntries = list => (list || []).map(e => Object.assign({}, e, {date: normDate(e.date), amount: Number(e.amount) || 0}));
+let entries = cleanEntries(load(CACHE_KEY));
 const TYPE_LABEL = {given:'Money given', spent:'Spent', returned:'Returned'};
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -232,7 +247,7 @@ async function refresh(){
   btn.textContent = 'Syncing…';
   try {
     const data = await api('GET');
-    entries = data.entries;
+    entries = cleanEntries(data.entries);
     store(CACHE_KEY, entries);
     btn.textContent = '↻ Refresh';
   } catch(err){
@@ -340,7 +355,7 @@ $('#shareBtn').addEventListener('click', () => {
   if (t.returned) txt += `Returned: ${money(t.returned)}\n`;
   txt += `*Balance with ${friendName()} (all time): ${money(all.balance)}*\n\n`;
   list.slice(0, 25).forEach(e => {
-    txt += `${niceDate(e.date)} – ${TYPE_LABEL[e.type]} – ${e.category} – ${money(e.amount)}${e.note ? ' – ' + e.note : ''}\n`;
+    txt += `• ${niceDate(e.date)} – ${TYPE_LABEL[e.type]} – ${e.category} – ${money(e.amount)}${e.note ? ' – ' + e.note : ''}\n`;
   });
   if (list.length > 25) txt += `…and ${list.length - 25} more\n`;
   window.open('https://wa.me/?text=' + encodeURIComponent(txt), '_blank');
@@ -353,7 +368,7 @@ $('#setForm').addEventListener('submit', async ev => {
   const msg = $('#setMsg'); msg.className = 'msg'; msg.textContent = 'Connecting…';
   try {
     const data = await api('GET');
-    entries = data.entries; store(CACHE_KEY, entries);
+    entries = cleanEntries(data.entries); store(CACHE_KEY, entries);
     msg.className = 'msg ok'; msg.textContent = `Connected ✓ (${entries.length} entries)`;
     $('#fBy').value = cfg.name; $('#sync').textContent = '↻ Refresh';
     render();

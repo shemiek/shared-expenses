@@ -31,9 +31,10 @@ function safeText_(v) {
   return /^[=+\-@]/.test(s) ? "'" + s : s;
 }
 
+function isDate_(d) { return Object.prototype.toString.call(d) === '[object Date]'; }
 function fmtDate_(d) {
-  return d instanceof Date
-    ? Utilities.formatDate(d, Session.getScriptTimeZone(), 'yyyy-MM-dd')
+  return isDate_(d)
+    ? Utilities.formatDate(d, SpreadsheetApp.getActiveSpreadsheet().getSpreadsheetTimeZone(), 'yyyy-MM-dd')
     : String(d || '');
 }
 
@@ -54,7 +55,7 @@ function doGet(e) {
       note: r.note,
       by: r.by,
       receipt: r.receipt,
-      created: r.created instanceof Date ? r.created.toISOString() : String(r.created || '')
+      created: isDate_(r.created) ? r.created.toISOString() : String(r.created || '')
     }));
   return json_({ ok: true, entries: entries });
 }
